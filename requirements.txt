@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+pymysql
+bcrypt
+jinja2
+python-multipart
+itsdangerous
+werkzeug
+PyJWT

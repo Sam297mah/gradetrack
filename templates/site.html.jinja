@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf }}">
+<title>{{ title }} · GradeTrack</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="/static/style.css" rel="stylesheet">
+<script src="/static/app.js" defer></script>
+</head>
+<body data-page="{{ page }}" data-role="{{ user.role if user else '' }}">
+<aside class="sidebar" id="sidebar">
+<a class="brand" href="/"><span class="brand-mark">G</span><span>GradeTrack<small>STUDENT PROGRESS</small></span></a>
+<nav aria-label="Негізгі мәзір">
+{% set links = [('/', 'Басты бет')] %}
+{% if user %}
+{% set links = links + [('/dashboard','Жеке кабинет'),('/subjects','Пәндер')] %}
+{% if user.role in ['teacher','admin'] %}{% set links = links + [('/teacher','Баға қою'),('/students','Оқушылар'),('/demo','API көрмесі')] %}{% endif %}
+{% if user.role == 'admin' %}{% set links = links + [('/admin','Басқару панелі')] %}{% endif %}
+{% else %}{% set links = links + [('/login','Жүйеге кіру')] %}{% endif %}
+{% for href, label in links %}
+<a class="side-link{% if request.url.path == href %} active{% endif %}" href="{{href}}">{{label}}</a>
+{% endfor %}
+</nav>
+</aside>
+<div class="workspace">
+<header class="topbar">
+<button class="menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Мәзір">☰</button>
+<div class="topbar-title">Оқушылардың үлгерімін бақылау <span>GradeTrack</span></div>
+{% if user %}
+<div class="topbar-tools"><span>{{ user.full_name }}</span><button id="logout" class="btn btn-outline-secondary">Шығу</button></div>
+{% endif %}
+</header>
+<main class="page-content">
+<div class="page-heading"><h1>{{ title }}</h1></div>
+<div id="message" role="status" aria-live="polite"></div>
+{% if demo %}<p class="alert alert-info">Демонстрация · Барлық деректер ойдан шығарылған.</p>{% endif %}
+{% if page == 'home' %}
+<section class="welcome-panel"><div><div class="eyebrow">GRADETRACK</div><h2>Үлгерім мен бағалар бір жерде</h2><p>Пәндер бойынша нәтижелерді қараңыз және электрондық журналмен жұмыс істеңіз.</p><a class="btn btn-primary" href="{{ '/dashboard' if user else '/login' }}">{{ 'Жеке кабинетке өту' if user else 'Жүйеге кіру' }}</a></div><div class="welcome-art" aria-hidden="true"><span class="outline-book"></span><span class="book-mark">G</span></div></section>
+{% if not user %}
+<section class="panel mb-3">
+<h2>Жеке кабинетке қалай кіруге болады?</h2>
+<p class="mb-0">«Жүйеге кіру» батырмасын басып, әкімші берген логин мен құпиясөзді енгізіңіз. Оқушылар өз бағаларын көреді, мұғалімдер журналға баға қояды.</p>
+</section>
+{% endif %}
+<div id="content" class="row g-3"></div>
+{% elif page == 'login' %}
+{% if demo %}<p class="text-center">Демо логиндер: <code>demo_admin</code>, <code>demo_teacher</code>, <code>demo_student</code>. Құпиясөз: <code>GradeDemo2026!</code></p>{% endif %}
+<form id="login" class="panel auth">
+<label class="form-label" for="username">Логин</label><input class="form-control mb-3" id="username" name="username" autocomplete="username" required maxlength="50">
+<label class="form-label" for="password">Құпиясөз</label><input class="form-control mb-3" id="password" name="password" type="password" autocomplete="current-password" required maxlength="255">
+<button class="btn btn-primary w-100">Кіру</button>
+</form>
+{% elif page == 'dashboard' or page == 'subjects' %}
+{% if page == 'dashboard' %}
+<section class="panel mb-3">
+<label for="period" class="form-label">Оқу кезеңі</label>
+<select id="period" class="form-select mb-3"><option value="">Барлық кезең</option></select>
+<p id="period-summary" class="mb-0" aria-live="polite"></p>
+</section>
+{% endif %}
+<div id="content" class="row g-3"></div>
+{% elif page == 'students' %}
+<form id="search" class="panel d-flex flex-wrap gap-2 mb-3">
+<input class="form-control" aria-label="Аты-жөні" name="search" maxlength="120" placeholder="Оқушының аты-жөні">
+<select class="form-select" aria-label="Топ" name="class_name"></select>
+<button class="btn btn-primary">Іздеу</button>
+</form>
+<div class="panel"><div id="content"></div><div id="pagination" class="d-flex gap-2 mt-3"></div></div>
+{% elif page == 'teacher' %}
+<section class="panel mb-3">
+<h2>Топ журналы</h2>
+<div id="journal-filters" class="row g-3 mb-3">
+<label class="col-md-6">Топ<select class="form-select mt-2" id="journal-group"></select></label>
+<label class="col-md-6">Пән<select class="form-select mt-2" id="journal-subject"></select></label>
+</div>
+<div id="journal-table" class="journal-table" aria-live="polite">Топ пен пәнді таңдаңыз.</div>
+</section>
+<form id="grade" class="panel mb-3" hidden>
+<div class="row g-3">
+<label class="col-md-5">Оқушы<select class="form-select mt-2" name="student_id" required></select></label>
+<label hidden>Пән<select name="subject_id" required></select></label>
+<label class="col-md-2">Баға<select class="form-select mt-2" name="value">{% for value in [5,4,3,2] %}<option>{{ value }}</option>{% endfor %}</select></label>
+<label class="col-md-9">Пікір<input class="form-control mt-2" name="comment" maxlength="500"></label>
+<div class="col-md-3 align-self-end d-flex gap-2"><button class="btn btn-primary">Сақтау</button><button id="cancel-edit" type="button" class="btn btn-outline-secondary" hidden>Бас тарту</button></div>
+</div>
+</form>
+<section class="panel" id="journal-history" hidden><h2>Бағалар тарихы</h2><div id="content" aria-live="polite"></div></section>
+{% elif page == 'admin' %}
+<section class="panel mb-3"><h2>Оқу топтары</h2>
+<form id="group" class="d-flex flex-wrap gap-2 mb-3">
+<input name="name" class="form-control" required maxlength="30" aria-label="Топ атауы" placeholder="Жаңа топ">
+<button class="btn btn-primary">Топ қосу</button>
+</form><p id="groups" class="mb-0"></p></section>
+<section class="panel mb-3"><details><summary>Жаңа тіркелгі қосу</summary>
+<form id="account" class="row g-3 mt-1">
+<label class="col-md-4">Аты-жөні<input class="form-control" name="full_name" required maxlength="120"></label>
+<label class="col-md-4">Логин<input class="form-control" name="username" required pattern="[A-Za-z0-9_]{3,50}"></label>
+<label class="col-md-4">Құпиясөз<input class="form-control" name="password" type="password" minlength="8" maxlength="72" required autocomplete="new-password"></label>
+<label class="col-md-4">Топ<select class="form-select" name="class_name"></select></label>
+<label class="col-md-4">Рөл<select class="form-select" name="role"><option value="student">Оқушы</option><option value="teacher">Мұғалім</option></select></label>
+<div class="col-md-4 align-self-end"><button class="btn btn-primary">Тіркелгі жасау</button></div>
+</form></details></section>
+<section class="panel mb-3"><h2>Пайдаланушылар</h2><div id="users"></div></section>
+<section class="panel"><h2>Пәндер мен мұғалімдер</h2>
+<form id="subject" class="d-flex flex-wrap gap-2 mb-3"><input name="name" class="form-control" required maxlength="100" aria-label="Пән атауы" placeholder="Жаңа пән"><button class="btn btn-primary">Пән қосу</button></form>
+<div id="content"></div></section>
+{% elif page == 'demo' %}
+<section class="panel">
+<h2>FastAPI жауабы</h2>
+<p>Сұрауды жіберіп, дерекқордан алынған JSON жауабын көріңіз.</p>
+<button id="demo" class="btn btn-primary">GET /api/statistics</button>
+<a class="btn btn-outline-secondary" href="/docs">Swagger UI</a>
+<a class="btn btn-outline-secondary" href="/redoc">ReDoc</a>
+<pre id="content" class="mt-3" aria-live="polite"></pre>
+</section>
+{% endif %}
+<dialog class="grade-history-dialog" id="history" aria-labelledby="history-title">
+<div class="grade-history-head"><h2 id="history-title"></h2><form method="dialog"><button class="grade-history-close" aria-label="Жабу">×</button></form></div>
+<div id="history-body" class="table-responsive"></div>
+</dialog>
+</main>
+<footer class="site-footer">GradeTrack · Курстық жоба</footer>
+</div>
+</body>
+</html>
