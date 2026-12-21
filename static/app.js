@@ -46,6 +46,9 @@ function node(tag, text = "", css = "") {
 }
 
 function button(text, click, css = "btn-outline-secondary") {
+  if (document.body.dataset.showcase === "1" && text === "Жою") {
+    return document.createDocumentFragment();
+  }
   const element = node("button", text, "btn btn-sm " + css);
   element.type = "button";
   element.addEventListener("click", () => run(click));
@@ -276,6 +279,28 @@ async function journal() {
 
 async function administration() {
   const [users, subjects, groups] = await Promise.all([api("users"), api("subjects"), api("groups")]);
+  const teachers = users.filter(user => user.role === "teacher");
+  const teacherOptions = teachers.map(user => [user.id, user.full_name + " · " + user.username]);
+  const assignment = document.getElementById("assign-teacher");
+  const subjectSelect = assignment.elements.subject_id;
+  const teacherSelect = assignment.elements.teacher_id;
+  const selectedSubject = subjectSelect.value;
+  options(subjectSelect, subjects.map(subject => [subject.id, subject.name]), "Пәнді таңдаңыз");
+  options(teacherSelect, teacherOptions, "Мұғалімді таңдаңыз");
+  if (subjects.some(subject => String(subject.id) === selectedSubject)) subjectSelect.value = selectedSubject;
+  const updateAssignment = () => {
+    const subject = subjects.find(item => String(item.id) === subjectSelect.value);
+    const teacher = teachers.find(item => item.id === subject?.teacher_id);
+    teacherSelect.value = teacher ? teacher.id : "";
+    document.getElementById("assignment-status").textContent =
+      !teachers.length ? "Алдымен пайдаланушыға «Мұғалім» рөлін беріңіз." :
+      !subjects.length ? "Алдымен пән қосыңыз." :
+      !subject ? "Пәнді таңдаңыз." :
+      teacher ? "Бекітілген мұғалім: " + teacher.full_name : "Бұл пәнге мұғалім бекітілмеген.";
+  };
+  subjectSelect.onchange = updateAssignment;
+  updateAssignment();
+  assignment.querySelector("button").disabled = !teachers.length || !subjects.length;
   const account = document.getElementById("account");
   const groupOptions = groups.map(name => [name, name]);
   const selectedGroup = account.elements.class_name.value;
@@ -323,7 +348,7 @@ async function administration() {
     name.setAttribute("aria-label", "Пән атауы");
     const teacher = node("select", "", "form-select");
     teacher.setAttribute("aria-label", "Мұғалім");
-    options(teacher, users.filter(user => user.role === "teacher").map(user => [user.id, user.full_name + " · " + user.username]), "Бекітілмеген");
+    options(teacher, teacherOptions, "Бекітілмеген");
     teacher.value = subject.teacher_id ?? "";
     const actions = node("div", "", "d-flex gap-2");
     actions.append(button("Сақтау", async () => {
@@ -340,6 +365,12 @@ async function administration() {
 }
 
 form("search", data => studentList(data));
+form("assign-teacher", async data => {
+  const subject = await api("subjects/" + data.subject_id + "/teacher", "PATCH",
+    {teacher_id: Number(data.teacher_id)});
+  await administration();
+  notify("Мұғалім бекітілді: " + subject.name + ".");
+});
 form("group", async (data, element) => {
   await api("groups", "POST", data);
   element.reset();

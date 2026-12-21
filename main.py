@@ -1,5 +1,6 @@
 import os
 import secrets
+from hashlib import sha256
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -21,10 +22,11 @@ from werkzeug.security import check_password_hash
 from models import Base, Grade, SchoolGroup, Session, Subject, User, engine
 from schemas import (
     Account, AccountEdit, AccountRead, Credentials, GradeEdit, GradeInput, GradeRead, GroupInput,
-    StudentPage, SubjectInput, SubjectRead,
+    StudentPage, SubjectAssignment, SubjectInput, SubjectRead,
 )
 
 ROOT = Path(__file__).resolve().parent
+script_version = sha256((ROOT / "static" / "app.js").read_bytes()).hexdigest()[:12]
 demo = os.getenv("GRADETRACK_DEMO") == "1"
 key_file = ROOT / (".session-key-demo" if demo else ".session-key")
 try:
@@ -48,7 +50,8 @@ async def lifespan(app):
 
 app = FastAPI(title="GradeTrack API", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=secret, same_site="lax",
-                   session_cookie="gradetrack_demo" if demo else "gradetrack")
+                   session_cookie="gradetrack_demo" if demo else "gradetrack",
+                   https_only=os.getenv("RENDER") == "true" and os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1")
 oauth2 = OAuth2PasswordBearer(tokenUrl="/api/token", auto_error=False)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 templates = Jinja2Templates(env=Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True))
@@ -173,6 +176,19 @@ def session_info(request: Request, user=Depends(viewer)):
 
 
 def authenticate(db, username, password):
+    # An optional PRIVATE owner alias authenticates only into the synthetic showcase,
+    # without importing the local account database or listing the alias to demo users.
+    if os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1":
+        owner = os.getenv("GRADETRACK_OWNER_LOGIN", "")
+        verifier = os.getenv("GRADETRACK_OWNER_BCRYPT", "")
+        if owner and verifier and not owner.startswith("demo_") and username == owner:
+            try:
+                ok = len(password.encode()) <= 72 and bcrypt.checkpw(password.encode(), verifier.encode())
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(401, "Логин немесе құпиясөз қате.")
+            return db.scalars(select(User).where(User.username == "demo_admin")).one()
     user = db.scalar(select(User).where(User.username == username))
     valid = False
     if user:
@@ -304,14 +320,27 @@ def subjects(user=Depends(member), db=Depends(database)):
     return [subject_json(item) for item in db.scalars(stmt)]
 
 
+def validate_subject_teacher(db, teacher_id):
+    if teacher_id is not None and require_record(db, User, teacher_id).role != "teacher":
+        raise HTTPException(422, "Мұғалімді таңдаңыз.")
+
+
 @app.post("/api/subjects", status_code=201, dependencies=[Depends(csrf)], response_model=SubjectRead)
 @app.put("/api/subjects/{record_id}", dependencies=[Depends(csrf)], response_model=SubjectRead)
 def save_subject(data: SubjectInput, record_id: int | None = None, user=Depends(admin), db=Depends(database)):
-    if data.teacher_id and require_record(db, User, data.teacher_id).role != "teacher":
-        raise HTTPException(422, "Мұғалімді таңдаңыз.")
+    validate_subject_teacher(db, data.teacher_id)
     subject = require_record(db, Subject, record_id) if record_id else Subject()
     subject.name, subject.teacher_id = data.name, data.teacher_id
     db.add(subject)
+    save(db)
+    return subject_json(subject)
+
+
+@app.patch("/api/subjects/{record_id}/teacher", dependencies=[Depends(csrf)], response_model=SubjectRead)
+def assign_teacher(record_id: int, data: SubjectAssignment, user=Depends(admin), db=Depends(database)):
+    subject = require_record(db, Subject, record_id)
+    validate_subject_teacher(db, data.teacher_id)
+    subject.teacher_id = data.teacher_id
     save(db)
     return subject_json(subject)
 
@@ -342,8 +371,11 @@ def create_user(data: Account, user=Depends(admin), db=Depends(database)):
 @app.patch("/api/users/{record_id}", dependencies=[Depends(csrf)], response_model=AccountRead)
 def edit_user(record_id: int, data: AccountEdit, user=Depends(admin), db=Depends(database)):
     record = require_record(db, User, record_id)
-    if record.role == "admin":
-        raise HTTPException(403, "Әкімші тіркелгісі қорғалған.")
+    if record.role == "admin" or (
+            os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1"
+            and record.username in ("demo_teacher", "demo_student")
+            and (data.password or data.role != record.role)):
+        raise HTTPException(403, "Бұл демонстрациялық тіркелгі қорғалған.")
     if data.role == "student" and (data.class_name is not None or record.role != "student"):
         if not db.get(SchoolGroup, data.class_name or record.class_name):
             raise HTTPException(422, "Оқушының тобын таңдаңыз.")
@@ -390,4 +422,5 @@ def site(request: Request, page: str = "home", user=Depends(viewer), db=Depends(
         raise HTTPException(404, "Бет табылмады.")
     return templates.TemplateResponse(request, "site.html.jinja", {
         "page": page, "title": titles[page], "user": user, "csrf": token(request), "demo": demo,
+        "script_version": script_version, "public_showcase": os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1",
     })

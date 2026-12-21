@@ -7,7 +7,13 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-path = Path(__file__).resolve().with_name("gradetrack-demo.db")
+if os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1":
+    import tempfile
+    private_demo_dir = Path(tempfile.gettempdir()) / "gradetrack-public-showcase-v1"
+    private_demo_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = private_demo_dir / "showcase.db"
+else:
+    path = Path(__file__).resolve().with_name("gradetrack-demo.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{path.as_posix()}"
 os.environ["GRADETRACK_DEMO"] = "1"
 

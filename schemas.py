@@ -28,7 +28,11 @@ class Account(Credentials):
         return value
 
 
-class SubjectInput(BaseModel):
+class SubjectAssignment(BaseModel):
+    teacher_id: int | None = Field(gt=0)
+
+
+class SubjectInput(SubjectAssignment):
     name: str = Field(min_length=1, max_length=100)
     teacher_id: int | None = Field(default=None, gt=0)
 
