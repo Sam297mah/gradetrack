@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.middleware.sessions import SessionMiddleware
 from werkzeug.security import check_password_hash
 
+from existing_auth import existing, verify_native
 from models import Base, Grade, SchoolGroup, Session, Subject, User, engine
 from schemas import (
     Account, AccountEdit, AccountRead, Credentials, GradeEdit, GradeInput, GradeRead, GroupInput,
@@ -40,6 +41,11 @@ secret = key_file.read_text(encoding="ascii")
 async def lifespan(app):
     Base.metadata.create_all(engine)
     with Session.begin() as db:
+        if existing.active:
+            found = dict(db.execute(select(User.username, User.role)
+                .where(User.username.in_(existing.actor_roles))).all())
+            if found != existing.actor_roles:
+                raise RuntimeError("A configured synthetic actor or role is unavailable.")
         current = {name.casefold() for name in db.scalars(select(SchoolGroup.name))}
         for name in db.scalars(select(User.class_name).where(User.role == "student", User.class_name != "").distinct()):
             if name.casefold() not in current:
@@ -67,9 +73,10 @@ def viewer(request: Request, bearer=Depends(oauth2), db=Depends(database)):
     if raw:
         try:
             claims = jwt.decode(raw, secret, algorithms=["HS256"], options={"require": ["sub", "exp"]})
-            user = db.get(User, int(claims["sub"]))
-            if user:
-                return user
+            if claims.get("login_scope") == existing.scope(secret):
+                user = db.get(User, int(claims["sub"]))
+                if user and (not existing.active or existing.permits(user)):
+                    return user
         except (jwt.InvalidTokenError, ValueError):
             pass
     if bearer:
@@ -176,6 +183,13 @@ def session_info(request: Request, user=Depends(viewer)):
 
 
 def authenticate(db, username, password):
+    if existing.active:
+        bound = existing.resolve(username, password, verify_native) if len(password) <= 256 else None
+        if bound:
+            actor = db.scalar(select(User).where(User.username == bound.actor, User.role == bound.role))
+            if actor is not None:
+                return actor
+        raise HTTPException(401, "Логин немесе құпиясөз қате.", headers={"WWW-Authenticate": "Bearer"})
     # An optional PRIVATE owner alias authenticates only into the synthetic showcase,
     # without importing the local account database or listing the alias to demo users.
     if os.getenv("GRADETRACK_PUBLIC_SHOWCASE") == "1":
@@ -205,7 +219,10 @@ def authenticate(db, username, password):
 
 
 def access_token(user):
-    return jwt.encode({"sub": str(user.id), "exp": datetime.now(timezone.utc) + timedelta(hours=8)}, secret, algorithm="HS256")
+    claims = {"sub": str(user.id), "exp": datetime.now(timezone.utc) + timedelta(hours=8)}
+    if existing.active:
+        claims["login_scope"] = existing.scope(secret)
+    return jwt.encode(claims, secret, algorithm="HS256")
 
 
 @app.post("/api/token")
